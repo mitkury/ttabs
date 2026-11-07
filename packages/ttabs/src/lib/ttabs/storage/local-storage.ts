@@ -38,7 +38,7 @@ export class LocalStorageAdapter implements TtabsStorageAdapter {
    * Perform the actual save to localStorage
    */
   private saveToStorage(state: Record<string, TileState>): void {
-    if (typeof window === 'undefined' || !window.localStorage) {
+    if (typeof window === 'undefined') {
       return;
     }
     
@@ -51,7 +51,7 @@ export class LocalStorageAdapter implements TtabsStorageAdapter {
         focusedTab
       });
       
-      localStorage.setItem(this.storageKey, serialized);
+      window.localStorage?.setItem(this.storageKey, serialized);
     } catch (error) {
       console.error('Failed to save ttabs state:', error);
     }
@@ -75,12 +75,12 @@ export class LocalStorageAdapter implements TtabsStorageAdapter {
    * Load ttabs state from localStorage
    */
   load(): TtabsStorageData | null {
-    if (typeof window === 'undefined' || !window.localStorage) {
+    if (typeof window === 'undefined') {
       return null;
     }
     
     try {
-      const stored = localStorage.getItem(this.storageKey);
+      const stored = window.localStorage?.getItem(this.storageKey);
       if (!stored) return null;
       
       const parsed = JSON.parse(stored);
@@ -101,4 +101,4 @@ export class LocalStorageAdapter implements TtabsStorageAdapter {
       return null;
     }
   }
-} 
+}
