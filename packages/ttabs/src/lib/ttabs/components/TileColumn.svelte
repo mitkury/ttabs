@@ -1,11 +1,10 @@
 <script lang="ts">
   import TilePanel from "./TilePanel.svelte";
   import TileGrid from "./TileGrid.svelte";
-  import type { TtabsProps } from "./props";
+  import type { ResizeState, TtabsProps } from "./props";
   import type {
     TileColumnState,
     TileRowState,
-    SizeInfo,
   } from "../types/tile-types";
   import type { Component } from "svelte";
 
@@ -67,35 +66,28 @@
     }
   });
 
-  let isResizing = $state(false);
-  let startX = 0;
-  let startWidthA: SizeInfo | null = null;
-  let startWidthB: SizeInfo | null = null;
-  let nextColId: string | null = null;
+  let resize: ResizeState = $state.raw({ phase: "idle" });
 
   function onResizerMouseDown(e: MouseEvent) {
     if (isLast || !column || !parentRow || !parentRow.columns) return;
 
-    nextColId = parentRow.columns[columnIndex + 1];
+    const nextColId = parentRow.columns[columnIndex + 1];
     if (!nextColId) return;
 
     const nextColumn = ttabs.getTile<TileColumnState>(nextColId);
     if (!nextColumn) return;
 
-    // Store initial values
-    startX = e.clientX;
-    startWidthA = column.width;
-    startWidthB = nextColumn.width;
-
-    isResizing = true;
+    if (!column.width || !nextColumn.width) return;
+    resize = {
+      phase: "resizing", start: e.clientX, first: column.width,
+      second: nextColumn.width, nextId: nextColId,
+    };
     e.preventDefault();
   }
 
   function onMouseMove(e: MouseEvent) {
-    if (!isResizing || !column || !nextColId || !startWidthA || !startWidthB)
-      return;
-
-    if (!parentId) return;
+    if (resize.phase !== "resizing" || !column || !parentId) return;
+    const { start: startX, first: startWidthA, second: startWidthB, nextId: nextColId } = resize;
 
     // Get a reference to the containing row element
     const rowElement = document.querySelector(
@@ -163,16 +155,16 @@
   }
 
   function onMouseUp() {
-    isResizing = false;
+    if (resize.phase === "resizing") resize = { phase: "idle" };
   }
 </script>
 
-<svelte:window on:mousemove={onMouseMove} on:mouseup={onMouseUp} />
+<svelte:window onmousemove={onMouseMove} onmouseup={onMouseUp} onblur={onMouseUp} />
 
 {#if column?.type === "column"}
   <div
     class="ttabs-column {ttabs.theme?.classes?.column || ''}"
-    class:is-resizing={isResizing}
+    class:is-resizing={resize.phase === "resizing"}
     class:zero-width={isZeroWidth}
     data-tile-id={id}
     style={widthStyle}

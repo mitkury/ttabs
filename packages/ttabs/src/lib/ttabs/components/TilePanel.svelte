@@ -40,18 +40,18 @@
     })
   );
 
-  // Drag state
-  let draggedTabId: string | null = $state(null);
-  let draggedPanelId: string | null = $state(null);
-  let dragOverTabId: string | null = $state(null);
-  let dragPosition: "before" | "after" | null = $state(null);
+  type SplitDirection = "top" | "right" | "bottom" | "left" | "center";
+  type DropTarget =
+    | { area: "none" | "tab-bar" }
+    | { area: "tab"; tabId: string; position: "before" | "after" }
+    | { area: "content"; direction: SplitDirection };
+
+  // A panel may receive a drag that originated in a different panel.
+  let source: { tabId: string; panelId: string } | null = $state(null);
+  let target: DropTarget = $state({ area: "none" });
   let tabBarElement: HTMLElement | null = $state(null);
   let contentElement: HTMLElement | null = $state(null);
-  let isDragging = $state(false);
-  let dragTarget: { panelId: string; area: "tab-bar" | "content" } | null =
-    $state(null);
-  let splitDirection: "top" | "right" | "bottom" | "left" | "center" | null =
-    $state(null);
+  const splitDirection = $derived.by(() => target.area === "content" ? target.direction : null);
 
   // Custom MIME type used to mark ttabs tab drags
   const TTABS_DND_MIME = "application/x-ttabs+json";
@@ -116,21 +116,14 @@
   }
 
   function handleMouseUp() {
-    // Reset visual indicators immediately when mouse button is released
-    // We'll just clear the visual indicators but keep the drag operation going
-    // This way the drag can complete normally, but the visual indicators disappear immediately
-    if (isDragging) {
-      dragOverTabId = null;
-      dragPosition = null;
-      splitDirection = null;
-    }
+    if (source) target = { area: "none" };
   }
 
   // Helper function to determine which area of the content we're hovering over
   function getQuadrant(
     e: DragEvent,
     element: HTMLElement
-  ): "top" | "right" | "bottom" | "left" | "center" {
+  ): SplitDirection {
     if (!element) return "bottom"; // Default fallback
 
     const rect = element.getBoundingClientRect();
@@ -199,9 +192,7 @@
     // Tab is already active due to mousedown event
 
     // Store the dragged tab ID and panel ID
-    draggedTabId = tabId;
-    draggedPanelId = id;
-    isDragging = true;
+    source = { tabId, panelId: id };
 
     // Store the panel ID and tab ID in the dataTransfer with a ttabs-specific MIME type
     if (e.dataTransfer) {
@@ -223,136 +214,49 @@
     // Prevent default to allow drop
     e.preventDefault();
 
-    // Set the current drag target to tab bar of this panel
-    dragTarget = { panelId: id, area: "tab-bar" };
-
-    // Skip if no tab bar
-    if (!tabBarElement) {
+    target = { area: "tab-bar" };
+    if (!tabBarElement) return;
+    const headers = tabBarElement.querySelectorAll<HTMLElement>(".ttabs-tab-header");
+    for (const header of headers) {
+      const bounds = header.getBoundingClientRect();
+      if (e.clientX < bounds.left || e.clientX > bounds.right) continue;
+      const tabId = header.dataset.tabId;
+      if (tabId && !(source?.tabId === tabId && source.panelId === id)) {
+        target = { area: "tab", tabId, position: e.clientX < bounds.left + bounds.width / 2 ? "before" : "after" };
+      }
       return;
     }
-
-    // Find the tab we're over based on mouse position
-    const mouseX = e.clientX;
-    const tabElements = Array.from(
-      tabBarElement.querySelectorAll(".ttabs-tab-header")
-    ) as HTMLElement[];
-
-    // If no tabs, reset state
-    if (tabElements.length === 0) {
-      dragOverTabId = null;
-      dragPosition = null;
-      return;
+    const last = headers[headers.length - 1];
+    if (last?.dataset.tabId && e.clientX > last.getBoundingClientRect().right) {
+      target = { area: "tab", tabId: last.dataset.tabId, position: "after" };
     }
-
-    // Check each tab to see if we're over it
-    let foundTab = false;
-
-    for (const tabElement of tabElements) {
-      const rect = tabElement.getBoundingClientRect();
-      const tabId = tabElement.getAttribute("data-tab-id");
-
-      // Check if mouse is over this tab
-      if (mouseX >= rect.left && mouseX <= rect.right) {
-        // If we're over the dragged tab itself, don't set it as a drop target
-        if (tabId === draggedTabId && id === draggedPanelId) {
-          foundTab = true;
-          dragOverTabId = null;
-          dragPosition = null;
-          break;
-        }
-
-        // Determine left/right position
-        const midpoint = rect.left + rect.width / 2;
-        const position = mouseX < midpoint ? "before" : "after";
-
-        // Update state
-        dragOverTabId = tabId;
-        dragPosition = position;
-        foundTab = true;
-        break;
-      }
-    }
-
-    // If we're not over any tab, see if we should append to the end
-    if (!foundTab) {
-      // Check if we're after the last tab
-      const lastTab = tabElements[tabElements.length - 1];
-      if (lastTab && mouseX > lastTab.getBoundingClientRect().right) {
-        dragOverTabId = lastTab.getAttribute("data-tab-id");
-        dragPosition = "after";
-      } else {
-        // We're not over any tab or after the last tab
-        dragOverTabId = null;
-        dragPosition = null;
-      }
-    }
-
-    // Reset split direction when over tab bar
-    splitDirection = null;
   }
 
   function onDragEnter(e: DragEvent) {
     if (!isTtabsDrag(e)) return;
     e.preventDefault();
-    dragTarget = { panelId: id, area: "tab-bar" };
-    splitDirection = null;
+    if (target.area !== "tab") target = { area: "tab-bar" };
   }
 
   function onDragLeave(e: DragEvent) {
     if (!isTtabsDrag(e)) return;
     e.preventDefault();
-    // Only clear if we're the current target
-    if (dragTarget?.panelId === id && dragTarget?.area === "tab-bar") {
-      dragTarget = null;
-      dragOverTabId = null;
-      dragPosition = null;
-    }
-  }
-
-  // Content area drag handlers
-  function onContentDragEnter(e: DragEvent) {
-    if (!isTtabsDrag(e)) return;
-    e.preventDefault();
-    dragTarget = { panelId: id, area: "content" };
-
-    // Don't show split indicators if we're dragging the only tab of this panel
-    if (draggedTabId && draggedPanelId === id && tabIds.length === 1) {
-      splitDirection = null;
-      return;
-    }
-
-    // Determine which quadrant we're in
-    if (contentElement) {
-      splitDirection = getQuadrant(e, contentElement);
-    }
-  }
-
-  function onContentDragLeave(e: DragEvent) {
-    if (!isTtabsDrag(e)) return;
-    e.preventDefault();
-    // Only clear if we're the current target
-    if (dragTarget?.panelId === id && dragTarget?.area === "content") {
-      dragTarget = null;
-      splitDirection = null;
-    }
+    if (target.area === "tab" || target.area === "tab-bar") target = { area: "none" };
   }
 
   function onContentDragOver(e: DragEvent) {
     if (!isTtabsDrag(e)) return;
     e.preventDefault();
-    // Set the current drag target
-    dragTarget = { panelId: id, area: "content" };
+    // Splitting a single-tab panel with its own tab would leave an empty panel.
+    target = contentElement && !(source?.panelId === id && tabIds.length === 1)
+      ? { area: "content", direction: getQuadrant(e, contentElement) }
+      : { area: "none" };
+  }
 
-    // Don't show split indicators if we're dragging the only tab of this panel
-    if (draggedTabId && draggedPanelId === id && tabIds.length === 1) {
-      splitDirection = null;
-      return;
-    }
-
-    // Update the split direction based on mouse position
-    if (contentElement) {
-      splitDirection = getQuadrant(e, contentElement);
-    }
+  function onContentDragLeave(e: DragEvent) {
+    if (!isTtabsDrag(e)) return;
+    e.preventDefault();
+    if (target.area === "content") target = { area: "none" };
   }
 
   function onContentDrop(e: DragEvent) {
@@ -369,11 +273,7 @@
       const dragData = JSON.parse(dataText);
 
       // Check if we're dropping on the content area of a panel
-      if (
-        dragTarget?.panelId === id &&
-        dragTarget?.area === "content" &&
-        splitDirection
-      ) {
+      if (target.area === "content") {
         // Get the final split direction at the moment of drop
         const finalSplitDirection = contentElement
           ? getQuadrant(e, contentElement)
@@ -423,6 +323,7 @@
       if (dragData.action === "move" && dragData.tabId) {
         const sourceTabId = dragData.tabId;
         const sourcePanelId = dragData.panelId;
+        const insertion = target.area === "tab" ? target : null;
 
         // Handle tab movement across panels
         if (sourcePanelId !== id) {
@@ -430,13 +331,13 @@
           // Determine the insertion index based on drop position
           let targetIndex;
 
-          if (!dragOverTabId) {
+          if (!insertion) {
             // If not hovering over a tab, append to the end
             targetIndex = tabIds.length;
           } else {
             // Calculate index based on the tab we're over
-            targetIndex = tabIds.indexOf(dragOverTabId);
-            if (dragPosition === "after" && targetIndex >= 0) {
+            targetIndex = tabIds.indexOf(insertion.tabId);
+            if (insertion.position === "after" && targetIndex >= 0) {
               targetIndex += 1;
             }
           }
@@ -453,24 +354,24 @@
           // 3. We're dropping in an area without a target tab
           if (
             sourceIndex === -1 ||
-            dragOverTabId === sourceTabId ||
-            !dragOverTabId
+            !insertion ||
+            insertion.tabId === sourceTabId
           ) {
             return;
           }
 
           // Find the target tab index
-          const targetIndex = tabIds.indexOf(dragOverTabId);
+          const targetIndex = tabIds.indexOf(insertion.tabId);
           if (targetIndex === -1) return;
 
           // Calculate the insertion index
           let insertIndex =
-            dragPosition === "before" ? targetIndex : targetIndex + 1;
+            insertion.position === "before" ? targetIndex : targetIndex + 1;
 
           // Skip if dropping in the same position
           if (
             sourceIndex === insertIndex ||
-            (sourceIndex === insertIndex - 1 && dragPosition === "after")
+            (sourceIndex === insertIndex - 1 && insertion.position === "after")
           ) {
             return;
           }
@@ -493,19 +394,9 @@
     }
   }
 
-  function onDragEnd() {
-    resetDragState();
-  }
-
   function resetDragState() {
-    // Reset drag states
-    draggedTabId = null;
-    draggedPanelId = null;
-    dragOverTabId = null;
-    dragPosition = null;
-    dragTarget = null;
-    splitDirection = null;
-    isDragging = false;
+    source = null;
+    target = { area: "none" };
   }
 
   /**
@@ -527,7 +418,7 @@
   <div
     class="ttabs-panel {ttabs.theme?.classes?.panel || ''}"
     data-tile-id={id}
-    class:drop-target={draggedTabId && draggedPanelId !== id}
+    class:drop-target={source && source.panelId !== id}
     role="tabpanel"
   >
     <div
@@ -599,11 +490,11 @@
               : ''}"
             class:active={tab.id === activeTab}
             class:focused={tab.id === focusedTab}
-            class:is-dragging={tab.id === draggedTabId}
-            class:drop-before={tab.id === dragOverTabId &&
-              dragPosition === "before"}
-            class:drop-after={tab.id === dragOverTabId &&
-              dragPosition === "after"}
+            class:is-dragging={tab.id === source?.tabId}
+            class:drop-before={target.area === "tab" && target.tabId === tab.id &&
+              target.position === "before"}
+            class:drop-after={target.area === "tab" && target.tabId === tab.id &&
+              target.position === "after"}
             data-tab-id={tab.id}
             draggable="true"
             onmousedown={(e) => {
@@ -624,7 +515,7 @@
               }
             }}
             ondragstart={(e) => onDragStart(e, tab.id)}
-            ondragend={onDragEnd}
+            ondragend={resetDragState}
             role="tab"
             aria-selected={tab.id === activeTab}
             aria-controls="{id}-content"
@@ -725,7 +616,7 @@
       ] || ''}"
       id="{id}-content"
       bind:this={contentElement}
-      ondragenter={onContentDragEnter}
+      ondragenter={onContentDragOver}
       ondragleave={onContentDragLeave}
       ondragover={onContentDragOver}
       ondrop={onContentDrop}
