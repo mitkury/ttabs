@@ -1,6 +1,6 @@
 <script lang="ts">
   import TileColumn from "./TileColumn.svelte";
-  import type { TtabsProps } from "./props";
+  import type { ResizeState, TtabsProps } from "./props";
   import type {
     TileRowState,
     TileGridState,
@@ -134,35 +134,28 @@
     };
   });
 
-  let isResizing = $state(false);
-  let startY = 0;
-  let startHeightA: SizeInfo | null = null;
-  let startHeightB: SizeInfo | null = null;
-  let nextRowId: string | null = null;
+  let resize: ResizeState = $state.raw({ phase: "idle" });
 
   function onResizerMouseDown(e: MouseEvent) {
     if (isLast || !row || !parentGrid || !parentGrid.rows) return;
 
-    nextRowId = parentGrid.rows[rowIndex + 1];
+    const nextRowId = parentGrid.rows[rowIndex + 1];
     if (!nextRowId) return;
 
     const nextRow = ttabs.getTile<TileRowState>(nextRowId);
     if (!nextRow) return;
 
-    // Store initial values
-    startY = e.clientY;
-    startHeightA = row.height;
-    startHeightB = nextRow.height;
-
-    isResizing = true;
+    if (!row.height || !nextRow.height) return;
+    resize = {
+      phase: "resizing", start: e.clientY, first: row.height,
+      second: nextRow.height, nextId: nextRowId,
+    };
     e.preventDefault();
   }
 
   function onMouseMove(e: MouseEvent) {
-    if (!isResizing || !row || !nextRowId || !startHeightA || !startHeightB)
-      return;
-
-    if (!parentId) return;
+    if (resize.phase !== "resizing" || !row || !parentId) return;
+    const { start: startY, first: startHeightA, second: startHeightB, nextId: nextRowId } = resize;
 
     // Get a reference to the containing grid element
     const gridElement = document.querySelector(
@@ -238,7 +231,7 @@
   }
 
   function onMouseUp() {
-    isResizing = false;
+    if (resize.phase === "resizing") resize = { phase: "idle" };
   }
 
   // Add a function to generate the style string based on SizeInfo
@@ -249,12 +242,12 @@
   }
 </script>
 
-<svelte:window on:mousemove={onMouseMove} on:mouseup={onMouseUp} />
+<svelte:window onmousemove={onMouseMove} onmouseup={onMouseUp} onblur={onMouseUp} />
 
 {#if row?.type === "row"}
   <div
     class="ttabs-row {ttabs.theme?.classes?.row || ''}"
-    class:is-resizing={isResizing}
+    class:is-resizing={resize.phase === "resizing"}
     data-tile-id={id}
     style={heightPx !== undefined ? heightStyle : getSizeStyle(row.height)}
     bind:this={rowElement}
