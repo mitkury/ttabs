@@ -1,3 +1,23 @@
+<script module lang="ts">
+  import type { TTabs } from "../TTabs.svelte";
+  import { generateId } from "../utils/tile-utils";
+
+  const TTABS_DND_MIME = "application/x-ttabs+json";
+  // A second layout can legitimately restore the same saved panel and tab IDs.
+  // Dragover exposes types but protects payloads until the drop.
+  const sourcePrefix = "application/x-ttabs-source-";
+  const layoutDragTypes = new WeakMap<TTabs, string>();
+
+  function sourceType(layout: TTabs) {
+    let type = layoutDragTypes.get(layout);
+    if (!type) {
+      type = sourcePrefix + generateId();
+      layoutDragTypes.set(layout, type);
+    }
+    return type;
+  }
+</script>
+
 <script lang="ts">
   import TileTab from "./TileTab.svelte";
   import type { TtabsProps } from "./props";
@@ -53,15 +73,11 @@
   let contentElement: HTMLElement | null = $state(null);
   const splitDirection = $derived.by(() => target.area === "content" ? target.direction : null);
 
-  // Custom MIME type used to mark ttabs tab drags
-  const TTABS_DND_MIME = "application/x-ttabs+json";
-
   function isTtabsDrag(e: DragEvent): boolean {
-    const types = e.dataTransfer?.types;
-    if (!types) return false;
-    // Some browsers expose DOMStringList, normalize to array
-    const typeList = Array.from(types as unknown as Array<string>);
-    return typeList.includes(TTABS_DND_MIME);
+    const types = Array.from(e.dataTransfer?.types ?? []);
+    if (!types.includes(TTABS_DND_MIME)) return false;
+    const owner = types.find(type => type.startsWith(sourcePrefix));
+    return !owner || owner === layoutDragTypes.get(ttabs);
   }
 
   onMount(() => {
@@ -201,6 +217,7 @@
         panelId: id,
         action: "move",
       };
+      e.dataTransfer.setData(sourceType(ttabs), "move");
       e.dataTransfer.setData(TTABS_DND_MIME, JSON.stringify(dragData));
       // Keep legacy key for backward compatibility (no-op for other handlers now)
       e.dataTransfer.setData("application/json", JSON.stringify(dragData));
@@ -325,66 +342,14 @@
         const sourcePanelId = dragData.panelId;
         const insertion = target.area === "tab" ? target : null;
 
-        // Handle tab movement across panels
+        const targetIndex = insertion ? tabIds.indexOf(insertion.tabId) : tabIds.length;
+        if (targetIndex < 0) return;
+        const index = targetIndex + (insertion?.position === "after" ? 1 : 0);
         if (sourcePanelId !== id) {
-          // Moving tab from a different panel to this one
-          // Determine the insertion index based on drop position
-          let targetIndex;
-
-          if (!insertion) {
-            // If not hovering over a tab, append to the end
-            targetIndex = tabIds.length;
-          } else {
-            // Calculate index based on the tab we're over
-            targetIndex = tabIds.indexOf(insertion.tabId);
-            if (insertion.position === "after" && targetIndex >= 0) {
-              targetIndex += 1;
-            }
-          }
-
-          // Move the tab between panels
-          ttabs.moveTab(sourceTabId, id, targetIndex);
-        } else {
-          // Reordering tabs within the same panel
+          ttabs.moveTab(sourceTabId, id, index);
+        } else if (insertion && insertion.tabId !== sourceTabId) {
           const sourceIndex = tabIds.indexOf(sourceTabId);
-
-          // Skip reordering if:
-          // 1. Source tab doesn't exist in this panel
-          // 2. We're dropping on the same tab that's being dragged
-          // 3. We're dropping in an area without a target tab
-          if (
-            sourceIndex === -1 ||
-            !insertion ||
-            insertion.tabId === sourceTabId
-          ) {
-            return;
-          }
-
-          // Find the target tab index
-          const targetIndex = tabIds.indexOf(insertion.tabId);
-          if (targetIndex === -1) return;
-
-          // Calculate the insertion index
-          let insertIndex =
-            insertion.position === "before" ? targetIndex : targetIndex + 1;
-
-          // Skip if dropping in the same position
-          if (
-            sourceIndex === insertIndex ||
-            (sourceIndex === insertIndex - 1 && insertion.position === "after")
-          ) {
-            return;
-          }
-
-          // Create a new array and move the tab
-          const newTabs = [...tabIds];
-          newTabs.splice(sourceIndex, 1);
-
-          // Adjust insert index if needed
-          if (sourceIndex < insertIndex) insertIndex--;
-
-          newTabs.splice(insertIndex, 0, sourceTabId);
-          ttabs.updateTile(id, { tabs: newTabs });
+          ttabs.reorderTabs(id, sourceIndex, sourceIndex < index ? index - 1 : index);
         }
       }
     } catch (error) {
