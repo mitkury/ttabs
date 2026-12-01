@@ -653,11 +653,11 @@ export class TTabs {
     const panel = this.getTile<TilePanelState>(panelId);
     if (!panel || panel.type !== 'panel') return false;
 
-    this.updateTile(panelId, { activeTab: tabId });
-    this.setActivePanel(panelId);
-
-    // Also set as focused tab
+    const focusChanged = this.activePanel !== panelId || this.focusedActiveTab !== tabId;
+    this.activePanel = panelId;
     this.focusedActiveTab = tabId;
+    if (panel.activeTab !== tabId) this.updateTile(panelId, { activeTab: tabId });
+    else if (focusChanged) this.notifyStateChange();
 
     return true;
   }
@@ -668,30 +668,7 @@ export class TTabs {
    * @returns True if successful
    */
   setFocusedActiveTab(tabId: string): boolean {
-    const tab = this.getTile<TileTabState>(tabId);
-    if (!tab || tab.type !== 'tab') return false;
-
-    // Ensure the tab is active in its panel
-    const panelId = tab.parent;
-    if (!panelId) return false;
-
-    const panel = this.getTile<TilePanelState>(panelId);
-    if (!panel || panel.type !== 'panel') return false;
-
-    // If the tab is not the active one in its panel, make it active
-    if (panel.activeTab !== tabId) {
-      this.updateTile(panelId, { activeTab: tabId });
-    }
-
-    // Set the panel as active if it's not already
-    if (this.activePanel !== panelId) {
-      this.setActivePanel(panelId);
-    }
-
-    // Set the focused tab
-    this.focusedActiveTab = tabId;
-
-    return true;
+    return this.setActiveTab(tabId);
   }
 
   /**
@@ -750,12 +727,16 @@ export class TTabs {
         throw new Error(`Tab ${tabId} is not in source panel ${sourcePanelId}`);
       }
 
-      // Create copies of the tab arrays
+      const sourceIndex = sourcePanel.tabs.indexOf(tabId);
+      if (sourcePanelId === targetPanelId) {
+        const last = sourcePanel.tabs.length - 1;
+        const index = targetIndex !== undefined && targetIndex >= 0 && targetIndex <= last ? targetIndex : last;
+        this.reorderTabs(sourcePanelId, sourceIndex, index);
+        return this.setActiveTab(tabId);
+      }
+
       const sourceTabs = [...sourcePanel.tabs];
       const targetTabs = [...targetPanel.tabs];
-
-      // Remove the tab from the source panel
-      const sourceIndex = sourceTabs.indexOf(tabId);
       sourceTabs.splice(sourceIndex, 1);
 
       // Find a new active tab for the source panel if needed
@@ -782,14 +763,8 @@ export class TTabs {
         activeTab: newSourceActiveTab
       });
 
-      // Update the target panel and make the moved tab active
-      this.updateTile(targetPanelId, {
-        tabs: targetTabs,
-        activeTab: tabId
-      });
-
-      // Set the target panel as active
-      this.setActivePanel(targetPanelId);
+      this.updateTile(targetPanelId, { tabs: targetTabs });
+      this.setActiveTab(tabId);
 
       // Check if source panel is now empty and should be cleaned up
       this.cleanupContainers(sourcePanelId);
@@ -1193,7 +1168,8 @@ export class TTabs {
                 const parentColumn = this.getColumn(grid.parent);
                 this.updateTile(parentColumn.id, { child: child });
                 this.updateTile(child, { parent: parentColumn.id });
-                this.updateTile(grid.id, { rows: [] });
+                this.removeTile(column.id);
+                this.removeTile(row.id);
                 this.removeTile(grid.id);
               }
             }
@@ -1981,65 +1957,27 @@ export class TTabs {
       const tabIndex = panel.tabs.indexOf(tabId);
       if (tabIndex === -1) return false;
 
-      // If we're closing the focused tab, we need to find a new tab to focus
-      let newFocusedTab: string | null = null;
+      const tabs = panel.tabs.filter(id => id !== tabId);
+      const activeTab = panel.activeTab === tabId
+        ? tabs[Math.min(tabIndex, tabs.length - 1)] ?? null
+        : panel.activeTab;
+
       if (this.focusedActiveTab === tabId) {
-        // First try to find another tab in the same panel
-        if (panel.tabs.length > 1) {
-          // Use the same logic as for activeTab - get next or previous tab
-          const newTabIndex = Math.min(tabIndex, panel.tabs.length - 2);
-          newFocusedTab = panel.tabs[newTabIndex];
-          if (newFocusedTab === tabId) {
-            // Extra safety check
-            newFocusedTab = panel.tabs.find(t => t !== tabId) || null;
-          }
-        } else {
-          // Look for a tab in another panel
-          const otherPanels = Object.values(this.tiles)
-            .filter((tile): tile is TilePanelState =>
-              tile.type === 'panel' && tile.id !== panelId && tile.tabs.length > 0);
-
-          // Find the first panel with tabs and use its active tab
-          const otherPanel = otherPanels[0];
-          if (otherPanel && otherPanel.activeTab) {
-            newFocusedTab = otherPanel.activeTab;
-          }
-        }
+        const nextPanel = activeTab ? panel : Object.values(this.tiles).find(
+          (tile): tile is TilePanelState => tile.type === 'panel' && tile.id !== panelId && !!tile.activeTab,
+        );
+        this.focusedActiveTab = activeTab ?? nextPanel?.activeTab ?? null;
+        this.activePanel = nextPanel?.id ?? (panel.dontClean ? panelId : null);
+      } else if (this.activePanel === panelId && !tabs.length && !panel.dontClean) {
+        this.activePanel = null;
       }
 
-      // Remove tab
-      this.removeTile(tabId);
-
-      // Update panel's tabs array
-      const newTabs = [...panel.tabs];
-      newTabs.splice(tabIndex, 1);
-
-      // If closed tab was active, activate another tab
-      let newActiveTab = panel.activeTab;
-      if (panel.activeTab === tabId) {
-        if (newTabs.length > 0) {
-          // Activate either the tab at the same index, or the last tab
-          const newActiveIndex = Math.min(tabIndex, newTabs.length - 1);
-          newActiveTab = newTabs[newActiveIndex];
-        } else {
-          newActiveTab = null;
-        }
-      }
-
-      // Update panel
-      this.updateTile(panelId, {
-        tabs: newTabs,
-        activeTab: newActiveTab
-      });
-
-      // Update the focused tab if needed
-      if (newFocusedTab) {
-        this.focusedActiveTab = newFocusedTab;
-      }
-
-      // Clean up empty containers
+      // A tab owns its content. Remove both before publishing the new panel.
+      const content = this.getTile(tab.content);
+      if (content?.type === 'content' && content.parent === tabId) delete this.tiles[content.id];
+      delete this.tiles[tabId];
+      this.updateTile(panelId, { tabs, activeTab });
       this.cleanupContainers(panelId);
-
       return true;
     } catch (error) {
       console.error('Error closing tab:', error);
