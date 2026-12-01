@@ -121,26 +121,10 @@ export class TTabs {
 
     // Initialize state
     if (options.tiles) {
-      if (Array.isArray(options.tiles)) {
-        // Convert array to record
-        this.tiles = {};
-
-        // Add each tile to the state
-        options.tiles.forEach(tile => {
-          this.tiles[tile.id] = tile;
-        });
-
-        // Find the root grid in the initial state
-        this.rootGridId = this.findRootGridId();
-      } else {
-        // Record format provided directly
-        this.tiles = options.tiles;
-
-        // Find the root grid
-        this.rootGridId = this.findRootGridId();
-      }
-
-      // Validate initial layout when created with tiles
+      this.tiles = Array.isArray(options.tiles)
+        ? Object.fromEntries(options.tiles.map(tile => [tile.id, tile]))
+        : options.tiles;
+      this.rootGridId = this.findRootGridId();
       this.validateLayout();
     } else {
       // Auto-create a root grid if no initial state is provided
@@ -155,9 +139,7 @@ export class TTabs {
     }
 
     // Set focused tab if provided
-    if (options.focusedTab && this.getTile<TileTabState>(options.focusedTab)) {
-      this.focusedActiveTab = options.focusedTab;
-    }
+    if (options.focusedTab) this.setActiveTab(options.focusedTab);
 
     this.defaultComponentIdForEmptyTiles = options.defaultComponentIdForEmptyTiles;
   }
@@ -1797,8 +1779,7 @@ export class TTabs {
   setup(tiles: TileState[], { activePanel, focusedActiveTab }: { activePanel?: string, focusedActiveTab?: string } = {}) {
     this.resetTiles();
 
-    let didResetToDefaultLayout = false;
-    let success = true;
+    let restored = false;
 
     try {
       const rootGrids = tiles.filter(tile =>
@@ -1815,86 +1796,42 @@ export class TTabs {
 
       this.rootGridId = rootGrids[0].id;
 
-      // Validate the layout after setting up tiles
-      this.validateLayout();
-
-      if (activePanel) {
-        const panel = this.getTile<TilePanelState>(activePanel);
-        if (panel) {
-          this.activePanel = activePanel;
-        }
+      restored = this.validateLayout();
+      if (restored) {
+        if (activePanel) this.setActivePanel(activePanel);
+        if (focusedActiveTab && !this.setActiveTab(focusedActiveTab)) this.findAndSetDefaultFocusedTab();
       }
-
-      if (focusedActiveTab) {
-        const focusedTab = this.getTile<TileTabState>(focusedActiveTab);
-        if (focusedTab) {
-          this.focusedActiveTab = focusedActiveTab;
-        } else {
-          this.findAndSetDefaultFocusedTab();
-        }
-      }
-
       this.notifyStateChange();
     } catch (error) {
       console.error('Failed to setup ttabs:', error);
-      // If setup fails, reset to default layout
       this.resetToDefaultLayout();
-      didResetToDefaultLayout = true;
-      success = false;
+      restored = false;
     }
-
-    // Call the callback with the result if provided
-    this.setupFromScratchCallback?.({
-      didResetToDefaultLayout
-    });
+    this.setupFromScratchCallback?.({ didResetToDefaultLayout: !restored });
+    return restored;
   }
 
   /**
    * Setup the ttabs instance with the given tiles as a record
    * @param tiles The tiles to set up as a record
-   * @param callback Optional callback that will be called when setup is complete with information about the result
    */
   setupWithRecord(tiles: Record<string, TileState>): void {
-    this.resetTiles();
-    this.tiles = tiles;
-
-    try {
-      this.rootGridId = this.findRootGridId();
-
-      // Validate the layout after setting up tiles
-      this.validateLayout();
-
-      this.notifyStateChange();
-
-      this.setupFromScratchCallback?.({
-        didResetToDefaultLayout: false
-      });
-    } catch (error) {
-      console.error('Failed to setup ttabs with record:', error);
-      // If setup fails, reset to default layout
-      this.resetToDefaultLayout();
-
-      this.setupFromScratchCallback?.({
-        didResetToDefaultLayout: true
-      });
-    }
+    this.setup(Object.values(tiles));
   }
 
   /**
    * Deserialize a layout from JSON
    * @param json The JSON string to deserialize
-   * @param callback Optional callback that will be called when setup is complete with information about the result
    * @returns True if deserialization was successful, false otherwise
    */
   deserializeLayout(json: string): boolean {
     try {
       const parsed = JSON.parse(json);
       if (parsed && typeof parsed === 'object' && 'tiles' in parsed && Array.isArray(parsed.tiles)) {
-        this.setup(parsed.tiles, {
+        return this.setup(parsed.tiles, {
           activePanel: parsed.metadata?.activePanel,
           focusedActiveTab: parsed.metadata?.focusedActiveTab
         });
-        return true;
       }
 
       return false;

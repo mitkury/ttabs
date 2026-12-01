@@ -265,6 +265,18 @@ describe('Layout Validation', () => {
   });
 
   describe('Setup Validation', () => {
+    it('reports rejected layouts consistently across restore entry points', () => {
+      const setupFromScratch = vi.fn();
+      const ttabs = createTtabs({ setupFromScratch });
+      const invalid: TileGridState = { type: 'grid', id: 'empty', parent: null, rows: [] };
+      const json = JSON.stringify({ tiles: [invalid] });
+      ttabs.setup([invalid]);
+      ttabs.setupWithRecord({ empty: invalid });
+      expect(ttabs.deserializeLayout(json)).toBe(false);
+      expect(setupFromScratch.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ didResetToDefaultLayout: true }]));
+      expect(ttabs.getTile('empty')).toBeNull();
+    });
+
     it('should validate layout during setup', () => {
       // Create a ttabs instance
       const ttabs = createTtabs();
