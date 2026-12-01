@@ -1,72 +1,22 @@
-# Sizing Logic in ttabs
+# Sizing rows and columns
 
-## Overview
+Rows divide their grid’s height. Columns divide their row’s width. A saved
+size has a numeric `value` and a `unit` of either `px` or `%`.
 
-ttabs uses a flexible sizing system that supports multiple unit types and automatically handles space distribution. This document explains how sizing works in ttabs and the logic behind layout calculations.
+The layout reserves space for fixed sizes first. If their sum exceeds the
+container, it scales them down proportionally. Percentage sizes share the
+remaining pixels according to their weights. For example, in a 980-pixel row,
+columns set to `40%`, `180px`, and `60%` render at 320, 180, and 480 pixels.
+Zero percentage weights take no space. When every size is fixed, unallocated
+space stays empty.
 
-## Supported Size Units
+Omit the size argument to give a new row or column a percentage size. Existing
+percentage panes share the remaining weight proportionally. An explicit size
+keeps its unit when the window changes size.
 
-The layout system supports two types of size units:
-
-- **Percentage (`%`)**: Relative to the parent container's size
-- **Pixels (`px`)**: Fixed size in pixels
-
-## How Sizing Works
-
-### Size Representation
-
-Internally, sizes are represented as a `SizeInfo` object:
-
-```typescript
-{ value: number; unit: 'px' | '%' }
-```
-
-### Size Distribution Logic
-
-When rendering the layout, ttabs follows these rules:
-
-1. Fixed-size (`px`) elements are allocated first
-2. If fixed elements exceed container size, they're scaled down proportionally
-3. Percentage-based (`%`) elements get their specified portion of remaining space
-4. Any remaining space is distributed among `auto` elements
-
-### Adding New Elements
-
-When adding a new row or column, ttabs intelligently handles sizing:
-
-1. **First element** in a container gets 100% of the available space
-2. **Adding with default (auto) sizing**:
-   - If container has percentage-based elements, percentages are redistributed evenly
-   - For example, if adding a third row to two 50% rows, all three become 33.33%
-   - Fixed-size elements are preserved, and auto elements adjust accordingly
-3. **Adding with explicit sizing**:
-   - The specified size is used directly
-   - Layout is recalculated to ensure proper rendering
-
-### Recalculation and Redistribution
-
-ttabs automatically recalculates the layout in these scenarios:
-
-1. **When adding elements**: Ensures proper space distribution
-2. **When removing elements**: Redistributes space to siblings
-3. **During resize operations**: Maintains proportions and constraints
-
-## Best Practices
-
-- **Use percentages** for most elements to create proportional layouts
-- **Use fixed sizes** sparingly, for elements that should maintain specific dimensions
-- **Use auto sizing** when an element should flexibly fill available space
-- **Let ttabs handle redistribution** rather than manually setting sizes after changes
-
-## Special Cases
-
-- When percentages exceed 100%, they're normalized proportionally
-- Minimum size constraints prevent elements from collapsing
-- Empty containers are automatically cleaned up
-- DOM-based calculations ensure accurate rendering
-
-## Example Scenarios
-
-- **Equal distribution**: Adding elements with default sizing creates equally sized elements
-- **Mixed units**: Adding a percentage-based element to fixed-size elements respects fixed sizes
-- **Adding to auto elements**: New elements also get auto sizing for consistent behavior 
+Drag a divider with a mouse, pen, or touch, or focus it and use the arrow keys
+to move it by 10 pixels. A divider transfers space between its two neighbors.
+Dragging can shrink a pane to 50 pixels. A pane that starts smaller can grow
+from its current size. Other panes keep their visible sizes during the drag.
+If all flexible panes have zero weight and some space is unused, opening one
+by dragging saves its new width or height in pixels.

@@ -1,39 +1,28 @@
 <script lang="ts">
   import TilePanel from "./TilePanel.svelte";
   import TileGrid from "./TileGrid.svelte";
-  import type { ResizeState, TtabsProps } from "./props";
+  import SplitResizer from "./SplitResizer.svelte";
+  import type { TtabsProps } from "./props";
   import type {
     TileColumnState,
-    TileRowState,
   } from "../types/tile-types";
   import type { Component } from "svelte";
 
   interface ColumnProps extends TtabsProps {
     widthPx: number;
     isLast?: boolean;
+    dividerPercent?: number;
   }
 
-  let { ttabs, id, widthPx, isLast = false }: ColumnProps = $props();
+  let { ttabs, id, widthPx, isLast = false, dividerPercent }: ColumnProps = $props();
 
   const widthStyle = $derived(`width: ${widthPx}px;`);
 
   const column = $derived(ttabs.getTile<TileColumnState>(id));
 
-  const parentId = $derived(column?.parent || null);
 
   // Check if column width is zero
   const isZeroWidth = $derived(widthPx === 0);
-
-  const parentRow = $derived(
-    parentId ? ttabs.getTile<TileRowState>(parentId) : null
-  );
-
-  // We keep columnIndex for other calculations, but isLast is now passed as a prop
-  const columnIndex = $derived(
-    parentRow?.type === "row" && parentRow.columns
-      ? parentRow.columns.indexOf(id)
-      : -1
-  );
 
   // Get the child panel, grid, or content
   const childId = $derived(column?.type === "column" ? column.child : null);
@@ -66,105 +55,13 @@
     }
   });
 
-  let resize: ResizeState = $state.raw({ phase: "idle" });
-
-  function onResizerMouseDown(e: MouseEvent) {
-    if (isLast || !column || !parentRow || !parentRow.columns) return;
-
-    const nextColId = parentRow.columns[columnIndex + 1];
-    if (!nextColId) return;
-
-    const nextColumn = ttabs.getTile<TileColumnState>(nextColId);
-    if (!nextColumn) return;
-
-    if (!column.width || !nextColumn.width) return;
-    resize = {
-      phase: "resizing", start: e.clientX, first: column.width,
-      second: nextColumn.width, nextId: nextColId,
-    };
-    e.preventDefault();
-  }
-
-  function onMouseMove(e: MouseEvent) {
-    if (resize.phase !== "resizing" || !column || !parentId) return;
-    const { start: startX, first: startWidthA, second: startWidthB, nextId: nextColId } = resize;
-
-    // Get a reference to the containing row element
-    const rowElement = document.querySelector(
-      `[data-tile-id="${parentId}"]`
-    ) as HTMLElement;
-    if (!rowElement) return;
-
-    // Calculate pixel movement from the start position
-    const deltaPixels = e.clientX - startX;
-
-    // Get the next column
-    const nextColumn = ttabs.getTile<TileColumnState>(nextColId);
-    if (!nextColumn) return;
-
-    // Get the row's total width
-    const rowWidth = rowElement.offsetWidth;
-
-    // Calculate original widths in pixels based on startWidth values
-    let originalWidthAPixels: number;
-    let originalWidthBPixels: number;
-
-    if (startWidthA.unit === "px") {
-      originalWidthAPixels = startWidthA.value;
-    } else { // percentage
-      originalWidthAPixels = (startWidthA.value / 100) * rowWidth;
-    }
-
-    if (startWidthB.unit === "px") {
-      originalWidthBPixels = startWidthB.value;
-    } else { // percentage
-      originalWidthBPixels = (startWidthB.value / 100) * rowWidth;
-    }
-
-    // Calculate new widths in pixels with constraints, based on original widths
-    const MIN_WIDTH_PX = 50; // Minimum width in pixels
-    const newWidthAPixels = Math.max(MIN_WIDTH_PX, originalWidthAPixels + deltaPixels);
-    const newWidthBPixels = Math.max(MIN_WIDTH_PX, originalWidthBPixels - deltaPixels);
-
-    // Update the columns based on their original unit types
-    if (startWidthA.unit === "px") {
-      // Update column A with pixel value
-      ttabs.updateTile(id, {
-        width: { value: newWidthAPixels, unit: "px" as const },
-      });
-    } else if (startWidthA.unit === "%") {
-      // Convert pixels to percentage for column A
-      const newPercentageA = (newWidthAPixels / rowWidth) * 100;
-      ttabs.updateTile(id, {
-        width: { value: newPercentageA, unit: "%" as const },
-      });
-    }
-
-    if (startWidthB.unit === "px") {
-      // Update column B with pixel value
-      ttabs.updateTile(nextColId, {
-        width: { value: newWidthBPixels, unit: "px" as const },
-      });
-    } else if (startWidthB.unit === "%") {
-      // Convert pixels to percentage for column B
-      const newPercentageB = (newWidthBPixels / rowWidth) * 100;
-      ttabs.updateTile(nextColId, {
-        width: { value: newPercentageB, unit: "%" as const },
-      });
-    }
-  }
-
-  function onMouseUp() {
-    if (resize.phase === "resizing") resize = { phase: "idle" };
-  }
+  let resizing = $state(false);
 </script>
-
-<svelte:window onmousemove={onMouseMove} onmouseup={onMouseUp} onblur={onMouseUp} />
 
 {#if column?.type === "column"}
   <div
     class="ttabs-column {ttabs.theme?.classes?.column || ''}"
-    class:is-resizing={resize.phase === "resizing"}
+    class:is-resizing={resizing}
     class:zero-width={isZeroWidth}
     data-tile-id={id}
     style={widthStyle}
@@ -183,12 +80,7 @@
     {/if}
 
     {#if !isLast && !isZeroWidth}
-      <div
-        class="column-resizer {ttabs.theme?.classes?.['column-resizer'] || ''}"
-        role="button"
-        tabindex="0"
-        onmousedown={onResizerMouseDown}
-      ></div>
+      <SplitResizer {ttabs} {id} axis="column" value={dividerPercent} bind:resizing />
     {/if}
   </div>
 {:else}
@@ -231,7 +123,7 @@
     .column-resizer {
       position: absolute;
       top: 0;
-      right: var(--ttabs-column-resizer-offset);
+      right: max(0px, var(--ttabs-column-resizer-offset));
       width: var(--ttabs-column-resizer-size);
       height: 100%;
       cursor: col-resize;

@@ -191,9 +191,9 @@ export const DEFAULT_THEME: TtabsTheme = {
     '--ttabs-drop-target-outline': '2px dashed rgba(74, 108, 247, 0.5)',
     '--ttabs-split-indicator-color': 'rgba(74, 108, 247, 0.1)',
     '--ttabs-row-resizer-size': '6px',
-    '--ttabs-row-resizer-offset': '-3px',
+    '--ttabs-row-resizer-offset': '0px',
     '--ttabs-column-resizer-size': '6px',
-    '--ttabs-column-resizer-offset': '-3px',
+    '--ttabs-column-resizer-offset': '0px',
     '--ttabs-drop-indicator-width': '4px',
     '--ttabs-drop-indicator-offset': '-2px',
     

@@ -45,100 +45,54 @@ export function parseSizeValue(size: string): SizeInfo {
   throw new Error(`Invalid size format: ${size}. Expected format: "100%" or "260px"`);
 }
 
-/**
- * Calculates sizes for a set of elements in a container
- * @param containerSize Size of the container in pixels
- * @param elements Array of elements with their size information
- * @returns Array of calculated sizes in pixels with possible scale indicators
- */
-export function calculateSizes(
-  containerSize: number, 
-  elements: Array<{id: string, size: SizeInfo}>
-): Array<ComputedSizeInfo> {
-  if (elements.length === 0) return [];
-  
-  // Identify different types of elements
-  let totalFixedSize = 0;
-  let totalPercentage = 0;
-  const fixedElements: Array<{id: string, size: number}> = [];
-  const percentElements: Array<{id: string, percent: number}> = [];
-  
-  // First pass: categorize elements and calculate fixed totals
-  elements.forEach(element => {
-    if (element.size.unit === 'px') {
-      totalFixedSize += element.size.value;
-      fixedElements.push({id: element.id, size: element.size.value});
-    } else if (element.size.unit === '%') {
-      totalPercentage += element.size.value;
-      percentElements.push({id: element.id, percent: element.size.value});
+export type SizedTile = { id: string; size: SizeInfo };
+
+function scalesFor(containerSize: number, elements: SizedTile[]) {
+  let fixed = 0;
+  let percent = 0;
+  for (const { size } of elements) {
+    if (size.unit === "px") fixed += size.value;
+    else percent += size.value;
+  }
+  return {
+    px: fixed > containerSize ? containerSize / fixed : 1,
+    "%": percent > 0 ? Math.max(0, containerSize - fixed) / percent : 0,
+  };
+}
+
+export function calculateSizes(containerSize: number, elements: SizedTile[]): ComputedSizeInfo[] {
+  const scales = scalesFor(containerSize, elements);
+  return elements.map(({ id, size }) => ({
+    id,
+    computedSize: size.value * scales[size.unit],
+    scaledDown: size.unit === "px" && scales.px < 1,
+  }));
+}
+
+/** Transfer visible pixels between neighbors, preserving the units of the saved layout. */
+export function resizeAdjacent(containerSize: number, elements: SizedTile[], index: number, delta: number): SizedTile[] {
+  const scales = scalesFor(containerSize, elements);
+  const pixels = elements.map(({ size }) => size.value * scales[size.unit]);
+  const minSize = 50;
+  const movement = Math.max(-Math.max(0, pixels[index] - minSize),
+    Math.min(delta, Math.max(0, pixels[index + 1] - minSize)));
+  if (!movement) return elements;
+
+  pixels[index] += movement;
+  pixels[index + 1] -= movement;
+
+  // When fixed panes already consume the whole container, revealing a flexible
+  // pane requires storing the rendered pixel widths and redistributing its former zero space.
+  const revealsFlexible = elements.some(({ size }, i) => size.unit === "%" && scales["%"] === 0 && pixels[i] > 0);
+  // When every flexible weight was zero, the layout can also have unused
+  // space. Giving the newly opened pane a weight would claim all of that space.
+  const hasUnusedSpace = revealsFlexible && pixels.reduce((sum, value) => sum + value, 0) < containerSize - 1e-8;
+  return elements.map(({ id, size }, i) => {
+    if (hasUnusedSpace && size.unit === "%" && pixels[i] > 0) {
+      return { id, size: { unit: "px", value: pixels[i] } };
     }
+    if (!revealsFlexible && i !== index && i !== index + 1) return { id, size };
+    const scale = revealsFlexible ? 1 : scales[size.unit];
+    return { id, size: { unit: size.unit, value: pixels[i] / scale } };
   });
-  
-  // Results array
-  const results: Array<{id: string, computedSize: number, scaledDown: boolean}> = [];
-  
-  // Handle case where all elements are fixed
-  if (percentElements.length === 0 && fixedElements.length > 0) {
-    // Scale fixed elements if they exceed container size
-    const fixedScaleFactor = totalFixedSize > containerSize ? containerSize / totalFixedSize : 1;
-    
-    fixedElements.forEach(element => {
-      results.push({
-        id: element.id,
-        computedSize: element.size * fixedScaleFactor,
-        scaledDown: fixedScaleFactor < 1
-      });
-    });
-    
-    return results;
-  }
-  
-  // Handle case where all elements are percentage-based
-  if (fixedElements.length === 0 && percentElements.length > 0) {
-    // Normalize percentages to 100% if they don't add up to 100%
-    const percentScaleFactor = totalPercentage !== 100 ? 100 / totalPercentage : 1;
-    
-    percentElements.forEach(element => {
-      const adjustedPercent = element.percent * percentScaleFactor;
-      results.push({
-        id: element.id,
-        computedSize: (containerSize * adjustedPercent) / 100,
-        scaledDown: false
-      });
-    });
-    
-    return results;
-  }
-  
-  // Handle mixed case (both fixed and percentage elements)
-  // First, handle fixed elements (scale them if needed)
-  const availableForFixed = containerSize;
-  const fixedScaleFactor = totalFixedSize > availableForFixed ? availableForFixed / totalFixedSize : 1;
-  const actualFixedSize = totalFixedSize * fixedScaleFactor;
-  
-  fixedElements.forEach(element => {
-    results.push({
-      id: element.id,
-      computedSize: element.size * fixedScaleFactor,
-      scaledDown: fixedScaleFactor < 1
-    });
-  });
-  
-  // Calculate remaining space for percentage elements
-  const remainingSpace = Math.max(0, containerSize - actualFixedSize);
-  
-  // Always normalize percentages to 100% in mixed layouts
-  // This ensures percentage elements fill exactly the remaining space
-  const percentScaleFactor = 100 / totalPercentage;
-  
-  percentElements.forEach(element => {
-    const adjustedPercent = element.percent * percentScaleFactor;
-    results.push({
-      id: element.id,
-      computedSize: (remainingSpace * adjustedPercent) / 100,
-      scaledDown: false
-    });
-  });
-  
-  return results;
-} 
+}

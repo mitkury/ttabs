@@ -3,7 +3,7 @@ import { generateId } from './utils/tile-utils';
 import type { Component } from 'svelte';
 import type { TtabsTheme } from './types/theme-types';
 import { DEFAULT_THEME, resolveTheme } from './types/theme-types';
-import { parseSizeValue, calculateSizes } from './utils/size-utils';
+import { parseSizeValue, calculateSizes, type SizedTile } from './utils/size-utils';
 import { Column, Grid, Panel, Row, Tab } from './ttabsObjects';
 import { createValidationMiddleware, type LayoutValidator, type ValidationErrorHandler, type ValidationMiddleware } from './validation';
 
@@ -528,6 +528,22 @@ export class TTabs {
     // Notify state changes
     this.notifyStateChange();
     return true;
+  }
+
+  /** Commit a divider movement before notifying layout persistence subscribers. */
+  resizeTiles(sizes: SizedTile[]): void {
+    let changed = false;
+    for (const { id, size } of sizes) {
+      const tile = this.getTile(id);
+      if (tile?.type === 'column' && (tile.width.value !== size.value || tile.width.unit !== size.unit)) {
+        this.tiles[id] = { ...tile, width: size };
+        changed = true;
+      } else if (tile?.type === 'row' && (tile.height.value !== size.value || tile.height.unit !== size.unit)) {
+        this.tiles[id] = { ...tile, height: size };
+        changed = true;
+      }
+    }
+    if (changed) this.notifyStateChange();
   }
 
   /**
@@ -1417,7 +1433,7 @@ export class TTabs {
 
           // Calculate scaling factor to redistribute remaining space
           const remainingPercentage = 100 - newRowPercentage;
-          const scalingFactor = remainingPercentage / totalExistingPercentage;
+          const scalingFactor = totalExistingPercentage > 0 ? remainingPercentage / totalExistingPercentage : 0;
 
           // Update existing rows proportionally
           percentageRows.forEach(row => {
@@ -1447,8 +1463,6 @@ export class TTabs {
     this.updateTile(parentId, {
       rows: [...grid.rows, rowId]
     });
-
-    //this.recalculateLayout(parentId);
 
     return rowId;
   }
@@ -1496,7 +1510,7 @@ export class TTabs {
 
           // Calculate scaling factor to redistribute remaining space
           const remainingPercentage = 100 - newColumnPercentage;
-          const scalingFactor = remainingPercentage / totalExistingPercentage;
+          const scalingFactor = totalExistingPercentage > 0 ? remainingPercentage / totalExistingPercentage : 0;
 
           // Update existing columns proportionally
           percentageColumns.forEach(col => {
@@ -1533,8 +1547,6 @@ export class TTabs {
     this.updateTile(parentId, {
       columns: [...row.columns, columnId]
     });
-
-    //this.recalculateLayout(parentId);
 
     return columnId;
   }
@@ -2013,100 +2025,27 @@ export class TTabs {
     }
   }
 
-  // @TODO: do we need it?
-  /**
-   * Recalculates the layout for a container and its children
-   * @param containerId ID of the container to recalculate
-   */
+  /** Refresh the measured sizes without changing the units saved by the user. */
   recalculateLayout(containerId: string): void {
     const container = this.getTile(containerId);
-    if (!container) return;
+    if (container?.type !== 'row' && container?.type !== 'grid') return;
+    if (typeof document === 'undefined') return;
+    const element = document.querySelector<HTMLElement>(`[data-tile-id="${containerId}"]`);
+    if (!element) return;
 
-    // Depending on container type, recalculate children
-    if (container.type === 'row') {
-      const row = container as TileRowState;
-      const containerEl = document.querySelector(
-        `[data-tile-id="${containerId}"]`,
-      ) as HTMLElement;
-      if (!containerEl) return;
-
-      const containerWidth = containerEl.offsetWidth;
-      const columns = row.columns.map(id => {
-        const col = this.getTile<TileColumnState>(id);
-        if (!col) return null;
-        return { id, size: col.width };
-      }).filter(Boolean) as Array<{ id: string, size: SizeInfo }>;
-
-      const calculatedSizes = calculateSizes(containerWidth, columns);
-
-      // Apply the calculated sizes
-      calculatedSizes.forEach(({ id, computedSize, scaledDown }) => {
-        const column = this.getTile<TileColumnState>(id);
-        if (!column) return;
-
-        // Store computed size for reference during resize operations
-        this.updateTile(id, { computedSize });
-
-        // Update tiles based on their unit type
-        if (column.width.unit === 'px' && scaledDown) {
-          // If original px size was scaled down, update the rendered size
-          this.updateTile(id, {
-            computedSize,
-            originalWidth: column.width.value
-          });
-        }
-        else if (column.width.unit === '%') {
-          // Update percentage based on computed size
-          this.updateTile(id, {
-            width: {
-              value: (computedSize / containerWidth) * 100,
-              unit: '%'
-            }
-          });
-        }
-      });
-    } else if (container.type === 'grid') {
-      const grid = container as TileGridState;
-      const containerEl = document.querySelector(
-        `[data-tile-id="${containerId}"]`,
-      ) as HTMLElement;
-      if (!containerEl) return;
-
-      const containerHeight = containerEl.offsetHeight;
-      const rows = grid.rows.map(id => {
-        const row = this.getTile<TileRowState>(id);
-        if (!row) return null;
-        return { id, size: row.height };
-      }).filter(Boolean) as Array<{ id: string, size: SizeInfo }>;
-
-      const calculatedSizes = calculateSizes(containerHeight, rows);
-
-      // Apply the calculated sizes
-      calculatedSizes.forEach(({ id, computedSize, scaledDown }) => {
-        const row = this.getTile<TileRowState>(id);
-        if (!row) return;
-
-        // Store computed size for reference during resize operations
-        this.updateTile(id, { computedSize });
-
-        // Update tiles based on their unit type
-        if (row.height.unit === 'px' && scaledDown) {
-          // If original px size was scaled down, update the rendered size
-          this.updateTile(id, {
-            computedSize,
-            originalHeight: row.height.value
-          });
-        }
-        else if (row.height.unit === '%') {
-          // Update percentage based on computed size
-          this.updateTile(id, {
-            height: {
-              value: (computedSize / containerHeight) * 100,
-              unit: '%'
-            }
-          });
-        }
-      });
+    const columns = container.type === 'row';
+    const extent = columns ? element.clientWidth : element.clientHeight;
+    const children = columns
+      ? container.columns.map(id => ({ id, size: this.getColumn(id).width }))
+      : container.rows.map(id => ({ id, size: this.getRow(id).height }));
+    for (const { id, computedSize, scaledDown } of calculateSizes(extent, children)) {
+      if (columns) {
+        const originalWidth = scaledDown ? this.getColumn(id).width.value : undefined;
+        this.updateTile(id, { computedSize, originalWidth });
+      } else {
+        const originalHeight = scaledDown ? this.getRow(id).height.value : undefined;
+        this.updateTile(id, { computedSize, originalHeight });
+      }
     }
   }
 
